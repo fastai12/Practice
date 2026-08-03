@@ -15,24 +15,25 @@ const PORT = 3000;
 
 app.use(express.json({ limit: '10mb' }));
 
-// Lazy init Gemini AI
-let aiClient: GoogleGenAI | null = null;
-function getGeminiClient(): GoogleGenAI | null {
-  if (!aiClient && process.env.GEMINI_API_KEY) {
-    try {
-      aiClient = new GoogleGenAI({
-        apiKey: process.env.GEMINI_API_KEY,
-        httpOptions: {
-          headers: {
-            'User-Agent': 'aistudio-build',
-          },
-        },
-      });
-    } catch (err) {
-      console.error('Failed to initialize GoogleGenAI client:', err);
-    }
+// Function to get Gemini AI client with optional custom API key
+function getGeminiClient(customApiKey?: string): GoogleGenAI | null {
+  const keyToUse = customApiKey || process.env.GEMINI_API_KEY;
+  if (!keyToUse) {
+    return null;
   }
-  return aiClient;
+  try {
+    return new GoogleGenAI({
+      apiKey: keyToUse,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+  } catch (err) {
+    console.error('Failed to initialize GoogleGenAI client:', err);
+    return null;
+  }
 }
 
 interface VariationItem {
@@ -42,9 +43,57 @@ interface VariationItem {
   tags?: string[];
 }
 
+// API Route: Test API Key Connection
+app.post('/api/test-key', async (req, res) => {
+  const customApiKey = (req.headers['x-gemini-api-key'] as string) || req.body.apiKey;
+  const keyToUse = customApiKey || process.env.GEMINI_API_KEY;
+
+  if (!keyToUse) {
+    return res.status(400).json({
+      success: false,
+      error: '등록된 API Key가 없습니다. API Key를 입력하고 테스트해주세요.',
+    });
+  }
+
+  const startTime = Date.now();
+  try {
+    const ai = getGeminiClient(keyToUse);
+    if (!ai) {
+      throw new Error('Gemini 클라이언트 생성 실패');
+    }
+
+    const response = await ai.models.generateContent({
+      model: 'gemini-3.6-flash',
+      contents: 'Respond with "OK: Connected successfully" in Korean within 1 sentence.',
+    });
+
+    const latency = Date.now() - startTime;
+    const responseText = response.text || 'API 연결 성공';
+
+    return res.json({
+      success: true,
+      message: 'Gemini API 연결에 성공했습니다!',
+      latencyMs: latency,
+      responseSample: responseText.trim(),
+      keySource: customApiKey ? '사용자 등록 외장 API Key' : '시스템 내장 기본 API Key',
+      maskedKey: `${keyToUse.slice(0, 4)}...${keyToUse.slice(-4)}`,
+    });
+  } catch (err: any) {
+    const latency = Date.now() - startTime;
+    console.error('[API Key Test Error]:', err);
+    return res.status(500).json({
+      success: false,
+      error: err.message || 'API Key 검증 중 오류가 발생했습니다.',
+      latencyMs: latency,
+      maskedKey: `${keyToUse.slice(0, 4)}...${keyToUse.slice(-4)}`,
+    });
+  }
+});
+
 // API Route: Generate 4 9:16 Wallpapers
 app.post('/api/generate-wallpapers', async (req, res) => {
   try {
+    const customApiKey = (req.headers['x-gemini-api-key'] as string) || req.body.apiKey;
     const { prompt, style, colorMood, remixBasePrompt, remixBaseImageUrl } = req.body;
 
     if (!prompt && !remixBasePrompt) {
@@ -56,7 +105,7 @@ app.post('/api/generate-wallpapers', async (req, res) => {
 
     console.log(`[Wallpaper Gen] Input: "${baseInput}", Style: "${style || 'All'}", Remix: ${isRemix}`);
 
-    const ai = getGeminiClient();
+    const ai = getGeminiClient(customApiKey);
 
     // Default style labels for 4 variations
     const stylesConfig = [

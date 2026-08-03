@@ -8,6 +8,8 @@ import { MyPageTab } from './components/MyPageTab';
 import { RemixModal } from './components/RemixModal';
 import { FullScreenPreviewModal } from './components/FullScreenPreviewModal';
 import { ExploreTab } from './components/ExploreTab';
+import { ApiKeyModal } from './components/ApiKeyModal';
+import { decryptApiKey, EncryptedPayload } from './utils/crypto';
 
 export default function App() {
   const [wallpapers, setWallpapers] = useState<WallpaperItem[]>(() => {
@@ -28,6 +30,29 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<TabType>('generate');
   const [isGenerating, setIsGenerating] = useState(false);
 
+  // External API Key State
+  const [apiKey, setApiKey] = useState<string>('');
+  const [isApiKeyModalOpen, setIsApiKeyModalOpen] = useState<boolean>(false);
+
+  // Auto restore encrypted API key from LocalStorage on mount
+  useEffect(() => {
+    const loadEncryptedKey = async () => {
+      const storedEncrypted = localStorage.getItem('lumina_encrypted_api_key');
+      if (storedEncrypted) {
+        try {
+          const payload: EncryptedPayload = JSON.parse(storedEncrypted);
+          const decrypted = await decryptApiKey(payload, 'LUMINA_DEFAULT_SECURE_KEY_2026');
+          if (decrypted) {
+            setApiKey(decrypted);
+          }
+        } catch (e) {
+          console.warn('Could not auto-decrypt stored key:', e);
+        }
+      }
+    };
+    loadEncryptedKey();
+  }, []);
+
   // Modals state
   const [previewWallpaper, setPreviewWallpaper] = useState<WallpaperItem | null>(null);
   const [remixWallpaper, setRemixWallpaper] = useState<WallpaperItem | null>(null);
@@ -44,6 +69,21 @@ export default function App() {
     }
   }, [wallpapers]);
 
+  // Test API Key connection
+  const handleTestConnection = async (testKey?: string) => {
+    const keyToUse = testKey !== undefined ? testKey : apiKey;
+    const response = await fetch('/api/test-key', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(keyToUse ? { 'x-gemini-api-key': keyToUse } : {}),
+      },
+      body: JSON.stringify({ apiKey: keyToUse }),
+    });
+
+    return await response.json();
+  };
+
   // Main generator function
   const handleGenerate = async (promptText: string, style?: string, colorTone?: string) => {
     setIsGenerating(true);
@@ -51,11 +91,15 @@ export default function App() {
     try {
       const response = await fetch('/api/generate-wallpapers', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(apiKey ? { 'x-gemini-api-key': apiKey } : {}),
+        },
         body: JSON.stringify({
           prompt: promptText,
           style,
           colorMood: colorTone,
+          apiKey: apiKey || undefined,
         }),
       });
 
@@ -122,13 +166,17 @@ export default function App() {
     try {
       const response = await fetch('/api/generate-wallpapers', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(apiKey ? { 'x-gemini-api-key': apiKey } : {}),
+        },
         body: JSON.stringify({
           prompt: remixPrompt,
           style,
           colorMood: colorTone,
           remixBasePrompt: remixWallpaper.prompt,
           remixBaseImageUrl: baseImg.startsWith('data:image') ? baseImg : undefined,
+          apiKey: apiKey || undefined,
         }),
       });
 
@@ -201,12 +249,12 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col items-center justify-center font-sans antialiased selection:bg-violet-500 selection:text-white">
+    <div className="min-h-screen bg-zinc-950 text-zinc-100 flex flex-col items-center justify-center font-sans antialiased selection:bg-blue-600 selection:text-white">
       {/* Outer wrapper: Full mobile screen vs Phone frame mockup */}
       <div
-        className={`w-full max-w-md min-h-screen flex flex-col bg-slate-950 text-slate-100 relative shadow-2xl transition-all duration-300 ${
+        className={`w-full max-w-md min-h-screen flex flex-col bg-zinc-950 text-zinc-100 relative shadow-2xl transition-all duration-300 ${
           isFrameView
-            ? 'my-6 rounded-[40px] border-[8px] border-slate-800 shadow-2xl shadow-violet-950/40 overflow-hidden min-h-[840px] max-h-[920px]'
+            ? 'my-6 rounded-[40px] border-[8px] border-zinc-800 shadow-2xl shadow-blue-950/40 overflow-hidden min-h-[840px] max-h-[920px]'
             : 'min-h-screen'
         }`}
       >
@@ -215,10 +263,12 @@ export default function App() {
           title="모바일 배경화면 AI"
           isFrameView={isFrameView}
           onToggleFrameView={() => setIsFrameView(!isFrameView)}
+          hasCustomKey={Boolean(apiKey)}
+          onOpenApiKeyModal={() => setIsApiKeyModalOpen(true)}
         />
 
         {/* Scrollable Main Content Body */}
-        <main className="flex-1 overflow-y-auto pb-4 scrollbar-thin scrollbar-thumb-slate-800">
+        <main className="flex-1 overflow-y-auto pb-4 scrollbar-thin scrollbar-thumb-zinc-800">
           {activeTab === 'generate' && (
             <GenerateTab
               onGenerate={handleGenerate}
@@ -246,9 +296,9 @@ export default function App() {
 
           {activeTab === 'remix' && (
             <div className="p-4 space-y-4">
-              <div className="bg-slate-900 border border-slate-800 p-4 rounded-3xl text-left">
+              <div className="bg-zinc-900 border border-zinc-800 p-4 rounded-3xl text-left shadow-lg">
                 <h2 className="text-base font-bold text-white">REMIX (리믹스) 보관함</h2>
-                <p className="text-xs text-slate-400 mt-1">
+                <p className="text-xs text-zinc-400 mt-1">
                   리믹스하고 싶은 배경화면을 선택하세요. 4가지 새로운 화풍과 색감으로 재탄생합니다.
                 </p>
               </div>
@@ -259,9 +309,9 @@ export default function App() {
                     <div
                       key={item.id}
                       onClick={() => setRemixWallpaper(item)}
-                      className="cursor-pointer group relative rounded-2xl overflow-hidden border border-slate-800 bg-slate-900 p-2 hover:border-pink-500 transition-colors"
+                      className="cursor-pointer group relative rounded-2xl overflow-hidden border border-zinc-800 bg-zinc-900 p-2 hover:border-blue-500 transition-colors shadow-md"
                     >
-                      <div className="aspect-[9/16] rounded-xl overflow-hidden bg-slate-950 relative">
+                      <div className="aspect-[9/16] rounded-xl overflow-hidden bg-zinc-950 relative">
                         <img
                           src={item.imageUrl}
                           alt={item.title}
@@ -269,7 +319,7 @@ export default function App() {
                           className="w-full h-full object-cover group-hover:scale-105 transition-transform"
                         />
                         <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
-                          <span className="text-xs bg-pink-600 text-white font-bold px-3 py-1.5 rounded-xl shadow-lg">
+                          <span className="text-xs bg-blue-600 text-white font-bold px-3 py-1.5 rounded-xl shadow-lg">
                             🔄 이 배경 리믹스
                           </span>
                         </div>
@@ -281,7 +331,7 @@ export default function App() {
                   ))}
                 </div>
               ) : (
-                <div className="bg-slate-900 border border-slate-800 p-8 rounded-3xl text-center text-xs text-slate-400">
+                <div className="bg-zinc-900 border border-zinc-800 p-8 rounded-3xl text-center text-xs text-zinc-400">
                   먼저 배경화면을 생성해보세요!
                 </div>
               )}
@@ -324,7 +374,17 @@ export default function App() {
           onConfirmRemix={handleConfirmRemix}
           isGenerating={isGenerating}
         />
+
+        {/* External API Key Management & Encrypted Export Modal */}
+        <ApiKeyModal
+          isOpen={isApiKeyModalOpen}
+          onClose={() => setIsApiKeyModalOpen(false)}
+          apiKey={apiKey}
+          onSaveApiKey={(newKey) => setApiKey(newKey)}
+          onTestConnection={handleTestConnection}
+        />
       </div>
     </div>
   );
 }
+
